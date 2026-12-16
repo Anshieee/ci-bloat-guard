@@ -9,7 +9,7 @@ Requirements:
 - npm 10+
 
 ```bash
-git clone https://github.com/chrischarli201/ci-bloat-guard.git
+git clone https://github.com/chrischarli/ci-bloat-guard.git
 cd ci-bloat-guard
 npm install
 ```

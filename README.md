@@ -65,7 +65,7 @@ jobs:
 
       - name: Run CI Bloat Guard
         if: always()
-        uses: chrischarli201/ci-bloat-guard@v0.1.0
+        uses: chrischarli/ci-bloat-guard@v0.1.0
         with:
           test-report-paths: 'reports/junit.xml'
           slow-test-threshold-ms: '2000'
@@ -95,7 +95,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Analyze CI Cost & PR Test Bloat
-        uses: chrischarli201/ci-bloat-guard@v0.1.0
+        uses: chrischarli/ci-bloat-guard@v0.1.0
         with:
           mode: workflow_run
           baseline-runs: '5'

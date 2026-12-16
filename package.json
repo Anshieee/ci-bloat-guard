@@ -28,11 +28,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/chrischarli201/ci-bloat-guard.git"
+    "url": "https://github.com/chrischarli/ci-bloat-guard.git"
   },
-  "homepage": "https://github.com/chrischarli201/ci-bloat-guard#readme",
+  "homepage": "https://github.com/chrischarli/ci-bloat-guard#readme",
   "bugs": {
-    "url": "https://github.com/chrischarli201/ci-bloat-guard/issues"
+    "url": "https://github.com/chrischarli/ci-bloat-guard/issues"
   },
   "engines": {
     "node": ">=20.0.0"
