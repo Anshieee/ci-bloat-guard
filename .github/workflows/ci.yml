@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+jobs:
+  verify:
+    name: Typecheck, Test & Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests with JUnit report
+        run: npm run test:junit
+
+      - name: Build Action bundle
+        run: npm run build
+
+      - name: Verify dist/ is up to date
+        run: git diff --exit-code dist/
+
+      - name: Dogfood CI Bloat Guard on PR
+        if: github.event_name == 'pull_request'
+        uses: ./
+        with:
+          test-report-paths: 'reports/junit.xml'
+          slow-test-threshold-ms: '1000'
+          max-bloat-findings: '0'
+          fail-on-budget-exceeded: 'false'

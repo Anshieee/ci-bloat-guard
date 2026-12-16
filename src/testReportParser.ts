@@ -1,0 +1,272 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, relative, resolve } from 'node:path';
+import { XMLParser } from 'fast-xml-parser';
+import { TestCaseMetric, TestReportSummary } from './types';
+
+const xmlParser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  allowBooleanAttributes: true,
+  parseAttributeValue: false,
+  trimValues: true,
+});
+
+function toArray<T>(val: T | T[] | undefined | null): T[] {
+  if (val === undefined || val === null) {
+    return [];
+  }
+  return Array.isArray(val) ? val : [val];
+}
+
+function globToRegExp(pattern: string): RegExp {
+  const normalized = pattern.replace(/\\/g, '/').replace(/^\.\//, '');
+  let regexStr = '^';
+  let i = 0;
+  while (i < normalized.length) {
+    const ch = normalized[i];
+    if (ch === '*' && normalized[i + 1] === '*') {
+      if (normalized[i + 2] === '/') {
+        regexStr += '(?:.*/)?';
+        i += 3;
+      } else {
+        regexStr += '.*';
+        i += 2;
+      }
+    } else if (ch === '*') {
+      regexStr += '[^/]*';
+      i += 1;
+    } else if (ch === '?') {
+      regexStr += '[^/]';
+      i += 1;
+    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
+      regexStr += `\\${ch}`;
+      i += 1;
+    } else {
+      regexStr += ch;
+      i += 1;
+    }
+  }
+  regexStr += '$';
+  return new RegExp(regexStr);
+}
+
+function walkFiles(dir: string, ignoreDirs = new Set(['node_modules', '.git', 'dist'])): string[] {
+  const results: string[] = [];
+  if (!existsSync(dir)) {
+    return results;
+  }
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (ignoreDirs.has(entry.name)) {
+        continue;
+      }
+      results.push(...walkFiles(join(dir, entry.name), ignoreDirs));
+    } else if (entry.isFile()) {
+      results.push(join(dir, entry.name));
+    }
+  }
+  return results;
+}
+
+export function resolveReportFiles(patterns: string[], cwd: string = process.cwd()): string[] {
+  const resolved = new Set<string>();
+  let allFilesCache: string[] | null = null;
+
+  for (const rawPattern of patterns) {
+    const pattern = rawPattern.trim();
+    if (!pattern) {
+      continue;
+    }
+
+    const hasGlob = /[*?]/.test(pattern);
+    if (!hasGlob) {
+      const fullPath = resolve(cwd, pattern);
+      if (existsSync(fullPath) && statSync(fullPath).isFile()) {
+        resolved.add(fullPath);
+      }
+      continue;
+    }
+
+    if (!allFilesCache) {
+      allFilesCache = walkFiles(cwd);
+    }
+
+    const regex = globToRegExp(pattern);
+    for (const filePath of allFilesCache) {
+      const rel = relative(cwd, filePath).replace(/\\/g, '/');
+      if (regex.test(rel)) {
+        resolved.add(filePath);
+      }
+    }
+  }
+
+  return Array.from(resolved).sort();
+}
+
+export function parseJunitXml(xmlContent: string): TestCaseMetric[] {
+  const parsed = xmlParser.parse(xmlContent) as Record<string, unknown>;
+  const cases: TestCaseMetric[] = [];
+
+  function extractSuite(suiteNode: Record<string, unknown>, parentSuiteName = ''): void {
+    const suiteName =
+      String(suiteNode['@_name'] ?? parentSuiteName ?? 'default-suite').trim() || 'default-suite';
+    const suiteFile = suiteNode['@_file'] ? String(suiteNode['@_file']) : undefined;
+
+    for (const tc of toArray(suiteNode.testcase as Record<string, unknown> | Record<string, unknown>[])) {
+      if (!tc || typeof tc !== 'object') {
+        continue;
+      }
+      const name = String(tc['@_name'] ?? 'unnamed test').trim();
+      const className = tc['@_classname'] ? String(tc['@_classname']) : suiteName;
+      const file = tc['@_file'] ? String(tc['@_file']) : suiteFile;
+      const timeSec = Number.parseFloat(String(tc['@_time'] ?? '0'));
+      const durationMs = Number.isFinite(timeSec) && timeSec >= 0 ? Math.round(timeSec * 1000) : 0;
+
+      let status: 'passed' | 'failed' | 'skipped' = 'passed';
+      if ('failure' in tc || 'error' in tc) {
+        status = 'failed';
+      } else if ('skipped' in tc) {
+        status = 'skipped';
+      }
+
+      cases.push({
+        name,
+        suite: className,
+        file,
+        durationMs,
+        status,
+      });
+    }
+
+    for (const nested of toArray(
+      suiteNode.testsuite as Record<string, unknown> | Record<string, unknown>[]
+    )) {
+      if (nested && typeof nested === 'object') {
+        extractSuite(nested, suiteName);
+      }
+    }
+  }
+
+  if (parsed.testsuites && typeof parsed.testsuites === 'object') {
+    const root = parsed.testsuites as Record<string, unknown>;
+    for (const suite of toArray(root.testsuite as Record<string, unknown> | Record<string, unknown>[])) {
+      if (suite && typeof suite === 'object') {
+        extractSuite(suite);
+      }
+    }
+  } else if (parsed.testsuite && typeof parsed.testsuite === 'object') {
+    extractSuite(parsed.testsuite as Record<string, unknown>);
+  }
+
+  return cases;
+}
+
+export function parseJestOrVitestJson(jsonContent: string): TestCaseMetric[] {
+  const parsed = JSON.parse(jsonContent) as {
+    testResults?: Array<{
+      name?: string;
+      assertionResults?: Array<{
+        title?: string;
+        fullName?: string;
+        ancestorTitles?: string[];
+        duration?: number | null;
+        status?: string;
+      }>;
+    }>;
+  };
+
+  const cases: TestCaseMetric[] = [];
+  for (const fileResult of parsed.testResults ?? []) {
+    const fileName = fileResult.name ?? 'unknown-file';
+    for (const assertion of fileResult.assertionResults ?? []) {
+      const ancestors = assertion.ancestorTitles ?? [];
+      const suite = ancestors.length > 0 ? ancestors.join(' > ') : fileName;
+      const name = assertion.title || assertion.fullName || 'unnamed test';
+      const rawDuration = assertion.duration ?? 0;
+      const durationMs =
+        typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration >= 0
+          ? Math.round(rawDuration)
+          : 0;
+
+      let status: 'passed' | 'failed' | 'skipped' = 'passed';
+      if (assertion.status === 'failed') {
+        status = 'failed';
+      } else if (
+        assertion.status === 'pending' ||
+        assertion.status === 'skipped' ||
+        assertion.status === 'todo'
+      ) {
+        status = 'skipped';
+      }
+
+      cases.push({
+        name,
+        suite,
+        file: fileName,
+        durationMs,
+        status,
+      });
+    }
+  }
+
+  return cases;
+}
+
+export function parseTestReports(options: {
+  patterns: string[];
+  slowTestThresholdMs: number;
+  topSlowTests: number;
+  cwd?: string;
+}): TestReportSummary | null {
+  const files = resolveReportFiles(options.patterns, options.cwd);
+  if (files.length === 0) {
+    return null;
+  }
+
+  const allCases: TestCaseMetric[] = [];
+  const parsedFiles: string[] = [];
+  const baseCwd = options.cwd ?? process.cwd();
+
+  for (const filePath of files) {
+    const content = readFileSync(filePath, 'utf8');
+    const ext = extname(filePath).toLowerCase();
+    let parsed: TestCaseMetric[] = [];
+
+    if (ext === '.xml' || content.trimStart().startsWith('<')) {
+      parsed = parseJunitXml(content);
+    } else if (ext === '.json' || content.trimStart().startsWith('{')) {
+      parsed = parseJestOrVitestJson(content);
+    }
+
+    if (parsed.length > 0) {
+      allCases.push(...parsed);
+      parsedFiles.push(relative(baseCwd, filePath).replace(/\\/g, '/'));
+    }
+  }
+
+  if (parsedFiles.length === 0) {
+    return null;
+  }
+
+  const totalTests = allCases.length;
+  const failedTests = allCases.filter((c) => c.status === 'failed').length;
+  const skippedTests = allCases.filter((c) => c.status === 'skipped').length;
+  const totalDurationMs = allCases.reduce((sum, c) => sum + c.durationMs, 0);
+  const slowTestsCount = allCases.filter(
+    (c) => c.durationMs >= options.slowTestThresholdMs
+  ).length;
+
+  const sorted = [...allCases].sort((a, b) => b.durationMs - a.durationMs);
+  const slowestTests = sorted.slice(0, Math.max(1, options.topSlowTests));
+
+  return {
+    filesParsed: parsedFiles,
+    totalTests,
+    failedTests,
+    skippedTests,
+    totalDurationMs,
+    slowTestsCount,
+    slowTestThresholdMs: options.slowTestThresholdMs,
+    slowestTests,
+  };
+}

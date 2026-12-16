@@ -1,0 +1,108 @@
+name: 'CI Bloat Guard'
+description: 'Guard PRs against CI cost/duration regressions, slow test additions, and AI-generated test bloat.'
+author: 'ci-bloat-guard contributors'
+branding:
+  icon: 'shield'
+  color: 'orange'
+
+inputs:
+  github-token:
+    description: 'GitHub token with actions:read and pull-requests:write permissions.'
+    required: false
+    default: ${{ github.token }}
+  mode:
+    description: 'Execution mode: auto, pull_request, or workflow_run.'
+    required: false
+    default: 'auto'
+  workflow-name:
+    description: 'Target workflow name or filename to analyze (used when comparing against base branch).'
+    required: false
+    default: ''
+  base-branch:
+    description: 'Base branch used for baseline CI duration/cost comparison (defaults to PR base branch).'
+    required: false
+    default: ''
+  baseline-runs:
+    description: 'Number of recent successful base-branch workflow runs to average for baseline metrics.'
+    required: false
+    default: '5'
+  test-report-paths:
+    description: 'Comma or newline-separated paths/globs to JUnit XML or Jest/Vitest JSON test reports.'
+    required: false
+    default: ''
+  slow-test-threshold-ms:
+    description: 'Flag individual tests slower than this duration in milliseconds.'
+    required: false
+    default: '2000'
+  top-slow-tests:
+    description: 'Maximum number of slowest tests to display in the PR report.'
+    required: false
+    default: '10'
+  enable-bloat-scan:
+    description: 'Scan PR diff for AI-generated test bloat and anti-patterns (sleeps, unmocked HTTP, giant fixtures, duplicate tests).'
+    required: false
+    default: 'true'
+  max-fixture-kb:
+    description: 'Flag added test fixture or snapshot files larger than this size in KB.'
+    required: false
+    default: '100'
+  max-test-to-src-ratio:
+    description: 'Warn when added test lines exceed this multiple of added source lines (only triggers when added test lines >= min-test-lines-for-ratio).'
+    required: false
+    default: '5'
+  min-test-lines-for-ratio:
+    description: 'Minimum added test lines before evaluating the test-to-source bloat ratio.'
+    required: false
+    default: '150'
+  max-duration-increase-pct:
+    description: 'Budget gate: maximum allowed CI duration increase percentage over base branch (0 disables gate).'
+    required: false
+    default: '0'
+  max-cost-usd:
+    description: 'Budget gate: maximum allowed estimated CI cost in USD per PR run (0 disables gate).'
+    required: false
+    default: '0'
+  max-bloat-findings:
+    description: 'Budget gate: fail check when high-severity bloat findings exceed this count (-1 disables gate).'
+    required: false
+    default: '-1'
+  fail-on-budget-exceeded:
+    description: 'Fail the GitHub Actions step when any configured budget gate is exceeded.'
+    required: false
+    default: 'false'
+  post-comment:
+    description: 'Post or update a sticky summary comment on the pull request.'
+    required: false
+    default: 'true'
+  write-job-summary:
+    description: 'Write the Markdown report to the GitHub Actions Job Summary.'
+    required: false
+    default: 'true'
+  runner-rates-json:
+    description: 'Optional JSON object overriding per-minute USD rates by runner label (e.g. {"ubuntu-latest": 0.008, "macos-latest": 0.08}).'
+    required: false
+    default: ''
+
+outputs:
+  total-duration-sec:
+    description: 'Total wall-clock sum of analyzed job durations in seconds.'
+  billed-minutes:
+    description: 'Total GitHub Actions billable minutes (rounded up per job).'
+  estimated-cost-usd:
+    description: 'Estimated compute cost in USD for the analyzed run.'
+  duration-delta-sec:
+    description: 'Duration difference in seconds compared to base-branch baseline.'
+  duration-delta-pct:
+    description: 'Percentage duration change compared to base-branch baseline.'
+  cost-delta-usd:
+    description: 'Estimated cost difference in USD compared to base-branch baseline.'
+  slow-tests-count:
+    description: 'Number of tests exceeding slow-test-threshold-ms.'
+  bloat-findings-count:
+    description: 'Total number of static bloat and anti-pattern findings in the PR diff.'
+  budget-exceeded:
+    description: 'String boolean ("true" or "false") indicating whether any budget gate was exceeded.'
+
+runs:
+  using: 'node20'
+  main: 'dist/index.js'
