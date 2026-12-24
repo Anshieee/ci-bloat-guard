@@ -235,7 +235,6 @@ with:
 `ci-bloat-guard` uses a lightweight, zero-AST scanner to stay fast and language-agnostic across JS/TS, Python, Go, Rust, and Java:
 
 - **Regex literals with quotes** (e.g. `const re = /['"]/; await page.waitForTimeout(1000);`): an unescaped quote inside a JS regex literal can mask the remainder of that line.
-- **Template literal `${...}` interpolations** (e.g. `` `${fetch("https://...")}` ``): calls nested inside template interpolations are currently masked with the surrounding template string.
 - **JSX text apostrophes** (e.g. `render(<p>Don't panic</p>); await page.waitForTimeout(1000);`): an apostrophe in inline JSX prose can mask the remainder of that line.
 - **Heuristic test-file detection**: files are classified by common path/filename patterns (`tests/`, `*.test.*`, `test_*.py`, `*_test.go`, etc.); custom naming conventions may need adaptation.
 - **Estimated compute costs**: runner pricing uses GitHub Actions standard per-minute tiers rounded up per job (public repos receive free standard minutes; customize rates via `runner-rates-json`).
